@@ -41,12 +41,12 @@ function loginError(err){
  };
  return (errors[code]||"No se pudo validar la sesión. Abre el archivo en Chrome o Edge y vuelve a intentar.")+(code?" ("+code+")":"");
 }
-let admin=false;
+let admin=false, demoIncidents, incidentWrite=null;
 function exit(message=""){
  admin=false;closeAdministration({clearDemo:true});$("admin").hidden=true;
  const email=$("email").value;
  stopMap();$("home").hidden=$("mapPage").hidden=$("nav").hidden=true;
- demoEvents=null;session++;epoch++;clearTimeout(checking);watch?.();listen?.();watch=listen=null;
+ demoEvents=demoIncidents=null;incidentWrite=null;$("incidentMessage").textContent="";session++;epoch++;clearTimeout(checking);watch?.();listen?.();watch=listen=null;
  clearPhoto();rows=[];anchors=[];selected=null;example=false;
  $("items").replaceChildren();$("detail").replaceChildren();$("form").reset();if(message)$("email").value=email;$("password").value="";$("search").value="";
  $("dashboard").hidden=$("exit").hidden=true;$("login").hidden=false;
@@ -91,10 +91,10 @@ function load(){
  const id=++epoch;listen?.();rows=[];selected=null;$("search").value="";render();
  if(example){
   status("Demostración · Datos ficticios",true);
-  rows=["Residuos en la vereda","Alumbrado público apagado","Música a alto volumen","Rama caída sobre la calle"].map((description,i)=>({
+  demoIncidents??=["Residuos en la vereda","Alumbrado público apagado","Música a alto volumen","Rama caída sobre la calle"].map((description,i)=>({
    id:String(i),categoria:["Basura",null,"Ruidos molestos","Áreas verdes"][i],description,lugar:["Al costado de la farmacia","Parque Central","Cerca del mercado","Plaza del barrio"][i],
    nombres:"Persona de prueba",timestamp:{toDate:()=>new Date(Date.now()-60000*(12+54*i))}
-  }));render();return;
+  }));rows=demoIncidents;render();return;
  }
  status("Consultando…",true);
  const cursor=anchors.length?[startAfter(anchors[anchors.length-1])]:[];
@@ -108,25 +108,77 @@ function load(){
 }
 function render(){
  const term=normalize($("search").value.trim());
- const visible=rows.slice(0,size).filter(r=>normalize([r.categoria,r.description,r.lugar,r.nombres,r.apellidos,r.dni,r.celular].map(clean).join(" ")).includes(term));
+ const visible=rows.slice(0,size).filter(r=>normalize([r.categoria,r.description,r.lugar,r.nombres,r.apellidos,r.dni,r.celular,incidentState(r.estado).label].map(clean).join(" ")).includes(term));
  $("count").textContent=visible.length+(visible.length===1?" registro":" registros");$("page").textContent="Página "+(anchors.length+1);
  $("prev").disabled=!anchors.length;$("next").disabled=rows.length<=size;
  const current=visible.find(r=>r.id===selected)||visible[0];selected=current?.id;
  $("items").replaceChildren();
  for(const r of visible){
   const b=el("button","");b.classList.toggle("active",r===current);b.setAttribute("aria-pressed",String(r===current));
-  b.append(el("time",when(r)),el("strong",[clean(r.categoria),clean(r.description)].filter(Boolean).join(" · ")||"Sin descripción"),el("span",clean(r.lugar)||"Sin referencia"));
+  b.append(el("time",when(r)),el("strong",[clean(r.categoria),clean(r.description)].filter(Boolean).join(" · ")||"Sin descripción"),el("span",clean(r.lugar)||"Sin referencia"),stateBadge(r.estado));
   b.onclick=()=>{selected=r.id;render();if(innerWidth<=780)$("detail").scrollIntoView({behavior:"smooth"})};
   $("items").append(b);
  }
  detail(current);
+}
+function incidentState(value) {
+ if(value==="atendido")return {label:"Atendido",css:"attended",canAttend:false};
+ if(value==null||["","nuevo","en_proceso"].includes(value))return {label:"En proceso",css:"",canAttend:true};
+ return {label:"Estado sin reconocer",css:"other",canAttend:false};
+}
+function stateBadge(value) {
+ const state=incidentState(value), badge=el("span",state.label);
+ badge.className="incident-state "+state.css;
+ return badge;
+}
+async function attendIncident(record,button) {
+ if(incidentWrite||!incidentState(record.estado).canAttend||
+    (!example&&!auth?.currentUser)||!window.confirm("¿Confirmas que esta incidencia ya fue atendida?"))return;
+ const currentSession=session, view=epoch, demo=example;
+ const operation={id:record.id};
+ incidentWrite=operation;
+ button.disabled=true;
+ $("incidentMessage").textContent="Guardando estado…";
+ try {
+  if(demo)record.estado="atendido";
+  else {
+   const ref=doc(db,"alerta",record.id);
+   await runTransaction(db,async tx=>{
+    const previous=await tx.get(ref);
+    if(currentSession!==session||!auth?.currentUser||!previous.exists())throw Error("unavailable");
+    if(previous.get("estado")==="atendido")return;
+    if(!incidentState(previous.get("estado")).canAttend)throw Error("state");
+    tx.update(ref,{estado:"atendido"});
+   });
+   if(view===epoch){
+    const row=rows.find(item=>item.id===record.id);
+    if(row)row.estado="atendido";
+   }
+  }
+  if(view===epoch)$("incidentMessage").textContent="Incidencia marcada como atendida.";
+ } catch {
+  if(view===epoch)$("incidentMessage").textContent="No se pudo confirmar el cambio de estado. Revisa la conexión y vuelve a intentar.";
+ } finally {
+  if(incidentWrite===operation){
+   incidentWrite=null;
+   if(view===epoch || (session===currentSession&&!$("dashboard").hidden))render();
+  }
+ }
 }
 function detail(r){
  clearPhoto();const box=$("detail");box.replaceChildren();
  if(!r){box.append(el("p","Selecciona una denuncia para ver sus detalles."));return}
  const title=el("div",clean(r.categoria)||"Detalle de la denuncia");title.className="tag";
  const fig=el("figure",example?"Vista previa sin fotografía real":"Cargando fotografía…");
- box.append(title,el("h2",clean(r.lugar)||"Lugar sin registrar"),el("time",when(r)),fig,el("p",clean(r.description)||"Sin descripción"));
+ const tools=el("div","");tools.className="actions incident-tools";
+ tools.append(stateBadge(r.estado));
+ if(incidentState(r.estado).canAttend){
+  const mark=el("button","Marcar como atendido");
+  mark.type="button";mark.disabled=Boolean(incidentWrite);
+  mark.onclick=()=>attendIncident(r,mark);
+  tools.append(mark);
+ }
+ box.append(title,el("h2",clean(r.lugar)||"Lugar sin registrar"),el("time",when(r)),tools,fig,el("p",clean(r.description)||"Sin descripción"));
  const info=el("dl","");
  const valid=[r.latitude,r.longitude].every(Number.isFinite)&&Math.abs(r.latitude)<=90&&Math.abs(r.longitude)<=180;
  for(const [label,value] of [["Ciudadano",[r.nombres,r.apellidos].map(clean).join(" ").trim()],["DNI",clean(r.dni)],["Celular",clean(r.celular)],["Dirección",clean(r.direccion)],["Coordenadas",valid?r.latitude+", "+r.longitude:""]]){
@@ -212,6 +264,7 @@ buttons.forEach(button=>button.onclick=()=>navigate(button.dataset.section));
 function navigate(name){
  if($("nav").hidden || (name==="admin" && !(example||admin)))return;
  closeAdministration();
+ $("incidentMessage").textContent="";
  epoch++;listen?.();listen=null;stopMap();clearPhoto();
  $("items").replaceChildren();$("detail").replaceChildren();rows=[];anchors=[];selected=null;
  for(const key of ["home","dashboard","mapPage","admin"])$(key).hidden=key!==name;

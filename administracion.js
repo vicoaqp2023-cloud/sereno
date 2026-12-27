@@ -10,7 +10,8 @@ const sections = {
   lugaresInteres: {
     title: "Lugares de interés", record: "lugar", heading: ["nombre"],
     fields: {nombre: "Nombre del lugar", direccion: "Dirección o referencia",
-      latitud: "Latitud", longitud: "Longitud"},
+      latitud: "Latitud", longitud: "Longitud", imagenUrl: "URL HTTPS de la imagen"},
+    optionalImage: true,
     help: "Usa las coordenadas decimales del punto que debe abrirse en el mapa."
   },
   directorioMunicipal: {
@@ -25,15 +26,15 @@ const sections = {
   },
   psereno: {
     title: "Personal de Serenazgo", record: "contacto", heading: ["nombres", "apellidos"],
-    fields: {...person, celular: "Teléfono"}
+    fields: {...person, celular: "Teléfono", foto: "URL HTTPS de la foto"}, optionalImage: true
   },
   insti: {
     title: "Instituciones", record: "institución", heading: ["name"],
-    fields: {name: "Institución", encargado: "Responsable", direccion: "Dirección", celular: "Teléfono"}
+    fields: {name: "Institución", encargado: "Responsable", direccion: "Dirección", celular: "Teléfono", foto: "URL HTTPS de la imagen"}, optionalImage: true
   },
   fmunicipales: {
     title: "Municipales", record: "contacto", heading: ["nombres", "apellidos"],
-    fields: {...person, cargo: "Cargo", celular: "Teléfono"}
+    fields: {...person, cargo: "Cargo", celular: "Teléfono", foto: "URL HTTPS de la foto"}, optionalImage: true
   }
 };
 
@@ -41,9 +42,9 @@ const peruDate = new Intl.DateTimeFormat("sv-SE", {timeZone: "America/Lima",
   year: "numeric", month: "2-digit", day: "2-digit"});
 const coordinateLimits = {latitud: 90, longitud: 180};
 const fieldTypes = {latitud: "number", longitud: "number", correo: "email",
-  celular: "tel", imagenUrl: "url", fecha: "date", publicada: "checkbox"};
+  celular: "tel", imagenUrl: "url", foto: "url", fecha: "date", publicada: "checkbox"};
 const fieldLimits = {celular: 22, correo: 254, direccion: 240, resumen: 360,
-  contenido: 30000, imagenUrl: 2000};
+  contenido: 30000, imagenUrl: 2000, foto: 2000};
 
 let endSession = null;
 let sampleRecords = {};
@@ -74,12 +75,14 @@ function comparable(value) {
   return value instanceof Timestamp ? [value.seconds, value.nanoseconds].join(":") : value;
 }
 
-function fieldInput(key, label) {
+function imageField(key) { return key === "imagenUrl" || key === "foto"; }
+
+function fieldInput(key, label, optionalImage) {
   const wrapper = node("label", label);
   const field = document.createElement(key === "contenido" || key === "resumen" ? "textarea" : "input");
   field.name = key;
   field.id = "field-" + key;
-  field.required = key !== "publicada";
+  field.required = key !== "publicada" && !(optionalImage && imageField(key));
   if (field.tagName === "INPUT") field.type = fieldTypes[key] || "text";
   if (field.type === "number") {
     field.step = "any";
@@ -93,11 +96,15 @@ function fieldInput(key, label) {
   return wrapper;
 }
 
-function collect(form, keys) {
+function collect(form, keys, optionalImage) {
   const values = {};
   for (const key of keys) {
     const input = form.elements.namedItem(key);
     const value = input.value.trim();
+    if (!value && optionalImage && imageField(key)) {
+      values[key] = "";
+      continue;
+    }
     if (key !== "publicada" && !value) return {error: "Completa todos los campos obligatorios.", input};
     if (key === "latitud" || key === "longitud") {
       const number = input.valueAsNumber;
@@ -113,7 +120,7 @@ function collect(form, keys) {
       values[key] = Timestamp.fromDate(date);
     } else if (key === "publicada") {
       values[key] = input.checked;
-    } else if (key === "imagenUrl") {
+    } else if (imageField(key)) {
       const url = https(value);
       if (!url) return {error: "Pega una URL HTTPS válida para la imagen.", input};
       values[key] = url;
@@ -137,6 +144,19 @@ function mapLink(row) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   return link;
+}
+
+function showImage(parent, url, alt, cssClass = "") {
+  const valid = https(url);
+  if (!valid) return;
+  const image = document.createElement("img");
+  image.className = cssClass;
+  image.alt = alt;
+  image.loading = "lazy";
+  image.referrerPolicy = "no-referrer";
+  image.onerror = () => image.replaceWith(node("p", "No se pudo cargar la imagen. Revisa su URL."));
+  image.src = valid;
+  parent.append(image);
 }
 
 function renderNews(item, row) {
@@ -187,6 +207,14 @@ export function openAdministration({db, demo, authorized, getToken}) {
   let edit = null;
   let busy = false;
 
+  function refreshImagePreview() {
+    const preview = $("directoryImagePreview");
+    if (!preview) return;
+    const input = form.elements.namedItem("foto") || form.elements.namedItem("imagenUrl");
+    preview.replaceChildren();
+    showImage(preview, input.value, "Vista previa de la imagen");
+  }
+
   function message(value, error = false) {
     $("notice").textContent = value;
     $("notice").classList.toggle("error", error);
@@ -211,6 +239,7 @@ export function openAdministration({db, demo, authorized, getToken}) {
       else if (key === "fecha") input.value = entry ? fieldValue(entry.data, key) : peruDate.format(new Date());
       else input.value = entry ? fieldValue(entry.data, key) : "";
     }
+    refreshImagePreview();
   }
 
   function render(kind, config) {
@@ -244,7 +273,8 @@ export function openAdministration({db, demo, authorized, getToken}) {
         renderNews(item, entry.data);
         item.querySelector("details").open = expanded.has(entry.id);
       } else {
-        const extra = Object.keys(config.fields).filter(key => !config.heading.includes(key) &&
+        showImage(item, entry.data.foto || entry.data.imagenUrl, "Imagen de " + heading(entry.data), kind === "lugaresInteres" ? "place-image" : "directory-image");
+        const extra = Object.keys(config.fields).filter(key => !config.heading.includes(key) && !imageField(key) &&
           !Object.hasOwn(coordinateLimits, key));
         item.append(node("p", extra.map(key => text(entry.data[key])).filter(Boolean).join(" · ")));
         const link = kind === "lugaresInteres" ? mapLink(entry.data) : null;
@@ -280,7 +310,13 @@ export function openAdministration({db, demo, authorized, getToken}) {
     setBusy(false);
     $("adminListTitle").textContent = config.title;
     $("adminHelp").textContent = config.help || "Registra datos de contacto destinados al público.";
-    inputs.replaceChildren(...keys.map(key => fieldInput(key, config.fields[key])));
+    inputs.replaceChildren(...keys.map(key => fieldInput(key, config.fields[key], config.optionalImage)));
+    if (keys.some(imageField)) {
+      const preview = document.createElement("div");
+      preview.id = "directoryImagePreview";
+      inputs.append(preview);
+      (form.elements.namedItem("foto") || form.elements.namedItem("imagenUrl")).onchange = refreshImagePreview;
+    }
     clearForm(config);
     box.textContent = "Consultando registros…";
     search.oninput = () => render(kind, config);
@@ -301,7 +337,7 @@ export function openAdministration({db, demo, authorized, getToken}) {
     form.onsubmit = async event => {
       event.preventDefault();
       if (!active || id !== generation || busy || (!demo && !authorized())) return;
-      const {values, error, input} = collect(form, keys);
+      const {values, error, input} = collect(form, keys, config.optionalImage);
       if (error) {
         message(error, true);
         input.focus();

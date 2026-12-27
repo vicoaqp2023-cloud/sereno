@@ -40,6 +40,13 @@ nav button:hover{background:#dcebf2}
 #sosList span,#sosList time{display:block;overflow-wrap:anywhere}
 #sosList strong{color:#ad1830}
 #sosList .serving strong{color:#11679a}
+#sosMonitor{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 18px;
+ padding:10px 14px;margin:0 0 20px;background:#fff;border:1px solid #d5e1ed;border-radius:10px}
+#sosPendingState{font-weight:700;color:#075f55}
+#sosPendingState.pending{color:#a12839}
+#sosPendingState.offline{color:#944411}
+#sosMonitorActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#sosAudioState{font-size:13px;color:#45627a}
 #sosState{font-weight:600;color:#08665d}
 #sosState.warn,#tileError{color:#944411}
 #filter{padding:8px;font:inherit;color:inherit;border:1px solid #bacedc;border-radius:9px;width:100%;margin-bottom:12px;background:white}
@@ -88,7 +95,15 @@ nav button:hover{background:#dcebf2}
 <section class="card" id="login"><div class="tag">Acceso del personal</div><h1>Central de serenazgo</h1><p class="muted">Ingresa con tu cuenta autorizada de serenazgo.</p>
 <form id="form" onsubmit="return false"><label>Correo electrónico<input type="email" id="email" autocomplete="username" required></label><label>Contraseña<input type="password" id="password" autocomplete="current-password" required></label>
 <div role="alert" class="error" id="error">Cargando el panel…</div><button id="enter" disabled>Ingresar</button></form><button class="light" id="demo" disabled>Ver demostración</button></section>
-<nav hidden id="nav" aria-label="Menú principal"><button data-section="home">Inicio</button><button data-section="dashboard">Incidentes</button><button data-section="mapPage">Mapa SOS</button><button hidden data-section="admin">Administración</button><span id="mode"></span></nav>
+<nav hidden id="nav" aria-label="Menú principal"><button data-section="mapPage">Mapa SOS</button><button data-section="home">Inicio</button><button data-section="dashboard">Incidentes</button><button hidden data-section="admin">Administración</button><span id="mode"></span></nav>
+<section id="sosMonitor" aria-label="Aviso de emergencias SOS" hidden>
+ <span id="sosPendingState" role="status"></span>
+ <div id="sosMonitorActions">
+  <button type="button" class="light" id="sosAudio" aria-pressed="false">Activar sonido SOS</button>
+  <span id="sosAudioState" role="status">Sonido desactivado</span>
+  <button type="button" class="light" id="retrySosMonitor" hidden>Reconectar aviso</button>
+ </div>
+</section>
 <section hidden id="home">
 <div class="tag">SerenoMpc · Seguridad ciudadana</div><h1>Central de serenazgo</h1>
 <p class="muted">Selecciona una opción para consultar los reportes ciudadanos.</p>

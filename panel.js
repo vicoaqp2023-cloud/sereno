@@ -1,3 +1,4 @@
+import {createSosAlarm} from "./sos-alarm.js";
 import {openAdministration, closeAdministration} from "./administracion.js";
 import * as L from "../build/panel-tools/node_modules/leaflet/dist/leaflet-src.esm.js";
 import {initializeApp} from "firebase/app";
@@ -45,7 +46,7 @@ let admin=false, demoIncidents, incidentWrite=null;
 function exit(message=""){
  admin=false;closeAdministration({clearDemo:true});$("admin").hidden=true;
  const email=$("email").value;
- stopMap();$("home").hidden=$("mapPage").hidden=$("nav").hidden=true;
+ stopSosMonitor();stopMap();$("home").hidden=$("mapPage").hidden=$("nav").hidden=true;
  demoEvents=demoIncidents=null;incidentWrite=null;$("incidentMessage").textContent="";session++;epoch++;clearTimeout(checking);watch?.();listen?.();watch=listen=null;
  clearPhoto();rows=[];anchors=[];selected=null;example=false;
  $("items").replaceChildren();$("detail").replaceChildren();$("form").reset();if(message)$("email").value=email;$("password").value="";$("search").value="";
@@ -57,7 +58,9 @@ function openPanel(){
  document.querySelectorAll('[data-section="admin"]').forEach(b=>b.hidden=!(admin||example));
  $("login").hidden=true;$("exit").hidden=$("nav").hidden=false;
  $("mode").textContent=example?"Demostración · Datos ficticios":"";
- $("exit").textContent=example?"Salir de la demo":"Cerrar sesión";navigate("home");
+ $("exit").textContent=example?"Salir de la demo":"Cerrar sesión";
+ navigate("mapPage");
+ startSosMonitor();
 }
 $("form").onsubmit=async e=>{
  e.preventDefault();const current=++session;
@@ -279,6 +282,51 @@ function navigate(name){
  window.scrollTo(0,0);
 }
 let pendingChange=null,queryId=0,saving=false,demoEvents;
+// El aviso permanece activo aunque cambien la sección o el filtro del mapa.
+const sosAlarm=createSosAlarm($("sosAudio"),$("sosAudioState"));
+let alarmWatch=null, alarmVersion=0, pendingSos=false, monitorActive=false;
+
+function updateSosMonitor(state, pending) {
+ if(pending!==undefined)pendingSos=pending;
+ const status=$("sosPendingState");
+ const message=state==="live"?(pendingSos?"Hay SOS nuevos":"Sin SOS nuevos"):
+  state==="loading"?"Conectando aviso SOS…":
+  pendingSos?"Sin conexión confirmada · Hay SOS pendientes":"Sin conexión confirmada con el aviso SOS";
+ if(status.textContent!==message)status.textContent=message;
+ status.classList.toggle("pending",pendingSos);
+ status.classList.toggle("offline",state==="offline" || state==="error");
+ $("retrySosMonitor").hidden=state!=="error";
+ sosAlarm.setPending(pendingSos);
+}
+function startSosMonitor() {
+ if($("nav").hidden)return;
+ monitorActive=true;
+ $("sosMonitor").hidden=false;
+ const version=++alarmVersion;
+ alarmWatch?.();alarmWatch=null;
+ if(example){
+  updateSosMonitor("live",demoEvents.some(row=>row.estado==="nuevo"));
+  return;
+ }
+ updateSosMonitor("loading");
+ const active=query(collection(db,"eventos"),where("estado","==","nuevo"),limit(1));
+ alarmWatch=onSnapshot(active,{includeMetadataChanges:true},result=>{
+  if(version!==alarmVersion||!monitorActive)return;
+  if(result.metadata.fromCache || result.metadata.hasPendingWrites){
+   updateSosMonitor("offline");return;
+  }
+  updateSosMonitor("live",!result.empty);
+ },()=>{
+  if(version===alarmVersion&&monitorActive)updateSosMonitor("error");
+ });
+}
+function stopSosMonitor() {
+ monitorActive=false;alarmVersion++;
+ alarmWatch?.();alarmWatch=null;pendingSos=false;
+ $("sosMonitor").hidden=true;
+ sosAlarm.reset();
+}
+$("retrySosMonitor").onclick=startSosMonitor;
 const isHistory=()=>$("filter").value==="finalizado";
 function peruDay(date){
  return new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Lima"}).format(date);
@@ -372,6 +420,7 @@ $("confirmChange").onclick=async()=>{
  try{
   if(example){
    demoEvents.find(r=>r.id===id).estado=to;
+   updateSosMonitor("live",demoEvents.some(row=>row.estado==="nuevo"));
   }else{
    const ref=doc(db,"eventos",id);
    await runTransaction(db,async tx=>{
@@ -400,6 +449,7 @@ function drawMap(ready=confirmed){
  const list=$("sosList");list.replaceChildren();markers.clearLayers();
  filtered=events.filter(r=>isHistory()?r.estado==="finalizado"&&r.timestamp?.toDate&&peruDay(r.timestamp.toDate())===$("historyDay").value:
   (r.estado==="nuevo"||r.estado==="atendido")&&(!$("filter").value||r.estado===$("filter").value));
+ if(!isHistory())filtered.sort((a,b)=>Number(b.estado==="nuevo")-Number(a.estado==="nuevo"));
  $("sosCount").textContent=(isHistory()?"Finalizados · ":"SOS activos · ")+filtered.length;
  const count=filtered.filter(position).length;
  $("located").textContent=count+" en el mapa · "+(filtered.length-count)+" sin ubicación";

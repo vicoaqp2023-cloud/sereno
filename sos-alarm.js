@@ -1,16 +1,16 @@
 // Tono de aviso de dos pulsos, repetido por el motor de audio del navegador.
 function alarmBuffer(context) {
   const rate = context.sampleRate;
-  const buffer = context.createBuffer(1, Math.round(rate * 2.6), rate);
+  const buffer = context.createBuffer(1, Math.round(rate * 2.0), rate);
   const samples = buffer.getChannelData(0);
-  const seconds = 0.24;
+  const seconds = 0.30;
   const fade = 0.025;
   for (const offset of [0, 0.41]) {
     const start = Math.round(rate * offset);
     for (let index = 0; index < Math.floor(rate * seconds); index++) {
       const t = index / rate;
       const envelope = Math.min(1, t / fade, (seconds - t) / fade);
-      samples[start + index] = 0.18 * envelope * Math.sin(2 * Math.PI * 880 * t);
+      samples[start + index] = 0.72 * envelope * Math.sin(2 * Math.PI * 880 * t);
     }
   }
   return buffer;
@@ -44,19 +44,13 @@ export function createSosAlarm(button, status) {
       stopSound();
     }
 
-    button.textContent = enabled && running ? "Desactivar sonido SOS" : "Activar sonido SOS";
-    button.setAttribute("aria-pressed", String(enabled && running));
-    const message = sound ? "Alarma sonando" : enabled && running ? "Sonido activado" :
-      blocked || enabled ? "Haz clic para habilitar el audio." : "Sonido desactivado";
+    button.hidden = running || (!enabled && !blocked);
+    const message = sound ? "Alarma sonando" : enabled && running ? "Sonido automático activo" :
+      blocked || enabled ? "El audio no está disponible. Pulsa Reintentar audio." : "Preparando sonido SOS…";
     if (status.textContent !== message) status.textContent = message;
   }
 
-  button.onclick = () => {
-    if (enabled && context?.state === "running") {
-      enabled = false;
-      refresh();
-      return;
-    }
+  function unlock() {
     try {
       if (!context || context.state === "closed") {
         const Audio = window.AudioContext || window.webkitAudioContext;
@@ -81,9 +75,12 @@ export function createSosAlarm(button, status) {
       blocked = true;
     }
     refresh();
-  };
+  }
+
+  button.onclick = unlock;
 
   return {
+    unlock,
     setPending(value) {
       pending = value;
       refresh();

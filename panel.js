@@ -63,7 +63,7 @@ function openPanel(){
  startSosMonitor();
 }
 $("form").onsubmit=async e=>{
- e.preventDefault();const current=++session;
+ e.preventDefault();sosAlarm.unlock();const current=++session;
  $("enter").disabled=$("demo").disabled=true;$("enter").textContent="Verificando…";$("error").textContent="";
  checking=setTimeout(()=>exit("No se pudo verificar la sesión. Revisa la conexión."),25000);
  try{
@@ -84,7 +84,7 @@ $("form").onsubmit=async e=>{
   },()=>{if(current===session)exit("No se pudo comprobar el perfil en Firestore.")});
  }catch(err){if(current===session)exit(loginError(err))}
 };
-$("demo").onclick=()=>{example=true;$("form").reset();openPanel()};
+$("demo").onclick=()=>{sosAlarm.unlock();example=true;$("form").reset();openPanel()};
 $("exit").onclick=()=>exit();
 $("close").onclick=()=>$("viewer").close();
 $("prev").onclick=()=>{if(anchors.length){anchors.pop();load()}};
@@ -402,31 +402,44 @@ function actionButton(r){
   pendingChange={id:r.id,from:r.estado,to:changes[r.estado],version:mapVersion};
   $("question").textContent=finish?"¿Marcar este SOS como finalizado?":"¿Iniciar la atención de este SOS?";
   $("summary").textContent=[clean(r.nombres),clean(r.apellidos),when(r),position(r)?.join(", ")].filter(Boolean).join(" · ");
+  $("closeReason").hidden=!finish;
+  const reason=$("sosReason");
+  reason.value="";
+  reason.required=finish;
+  reason.setCustomValidity("");
   $("confirmChange").textContent=finish?"Sí, finalizar":"Sí, iniciar";
-  $("decision").showModal();
+  $("decision").showModal();if(finish)reason.focus();
  };
  return button;
 }
 $("cancelChange").onclick=()=>$("decision").close();
+$("sosReason").oninput=()=>$("sosReason").setCustomValidity("");
 $("confirmChange").onclick=async()=>{
  const change=pendingChange;
- $("decision").close();pendingChange=null;
  if(!change||saving||change.version!==mapVersion)return;
  const {id,from,to}=change;
+ const input=$("sosReason");
+ const reason=to==="finalizado"?input.value.trim():"";
+ if(to==="finalizado"&&(!reason||reason.length>500)){
+  input.setCustomValidity("Escribe qué se atendió para finalizar el SOS.");
+  input.reportValidity();return;
+ }
+ $("decision").close();pendingChange=null;
+ const update=to==="finalizado"?{estado:to,motivoAtencion:reason}:{estado:to};
  if(!confirmed||!events.some(r=>r.id===id&&r.estado===from)){
   notice("El SOS cambió o se perdió la conexión. Revisa la lista.",true);return;
  }
  saving=true;notice("Guardando el estado…");drawMap();
  try{
   if(example){
-   demoEvents.find(r=>r.id===id).estado=to;
+   Object.assign(demoEvents.find(r=>r.id===id),update);
    updateSosMonitor("live",demoEvents.some(row=>row.estado==="nuevo"));
   }else{
    const ref=doc(db,"eventos",id);
    await runTransaction(db,async tx=>{
     const current=await tx.get(ref);
     if(!current.exists()||current.get("estado")!==from||changes[from]!==to)throw Error("changed");
-    tx.update(ref,{estado:to});
+    tx.update(ref,update);
    });
   }
   if(change.version===mapVersion)notice(to==="finalizado"?"SOS finalizado. Puedes consultarlo en Finalizados.":"SOS en atención.");
@@ -462,11 +475,13 @@ function drawMap(ready=confirmed){
   const pos=position(r),done=r.estado==="finalizado",fresh=r.estado==="nuevo",label=(i+1)+" · "+(done?"Finalizado":fresh?"Nuevo":"En atención");
   const b=el("button","");b.classList.toggle("serving",!fresh&&!done);b.classList.toggle("done",done);b.classList.toggle("active",r.id===focusId);
   b.append(el("strong",label),el("span",[clean(r.nombres),clean(r.apellidos)].join(" ").trim()||"SOS ciudadano"),el("time",when(r)));
+  if(done&&clean(r.motivoAtencion))b.append(el("span",clean(r.motivoAtencion)));
   list.append(b);if(!done)list.append(actionButton(r));
   if(!pos){b.append(el("span","Sin ubicación válida"));b.disabled=true;return}
   const coords=pos.map(v=>v.toFixed(5)).join(", ");
   const popup=el("div","");
   popup.append(el("strong",label),el("p",when(r)),el("p",coords));
+  if(done&&clean(r.motivoAtencion))popup.append(el("p",clean(r.motivoAtencion)));
   if(clean(r.celular))popup.append(el("p","Celular: "+clean(r.celular)));
   const a=el("a","Abrir en Google Maps");a.target="_blank";a.rel="noopener noreferrer";
   a.href="https://www.google.com/maps/search/?api=1&query="+pos.join(",");popup.append(a);if(!done)popup.append(actionButton(r));

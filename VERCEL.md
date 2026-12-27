@@ -14,6 +14,8 @@ Después del despliegue, `/api/foto` debe responder HTTP 401 al abrirlo sin sesi
 
 Fuentes de configuración en la [guía de funciones Node.js de Vercel](https://vercel.com/docs/functions/runtimes/node-js).
 
-## Aviso sonoro de SOS
+## Aviso sonoro y cierre de SOS
 
-Al iniciar sesión se abre **Mapa SOS**. Pulsa **Activar sonido SOS** una vez en esa sesión. El aviso sigue funcionando al cambiar de sección o de filtro. Suena mientras quede un SOS nuevo y se detiene cuando el último pasa a **En atención**. Si se pierde la conexión, el panel conserva el último estado confirmado y muestra un aviso. Mantén abierta la pestaña y habilitado el sonido del sitio.
+Al pulsar **Ingresar** se prepara el audio del navegador. El panel abre **Mapa SOS** y activa automáticamente el aviso cuando hay SOS nuevos. El aviso continúa al cambiar de sección o de filtro y se detiene cuando el último SOS nuevo pasa a **En atención**. Si el navegador bloquea el audio, el panel ofrece **Reintentar audio**. Mantén la página abierta y el dispositivo con sonido.
+
+Para finalizar un SOS, escribe qué fue atendido. El panel guarda el texto en `motivoAtencion` y lo muestra en **Finalizados**. Los SOS históricos sin ese campo siguen disponibles. Las reglas de `validation/firestore.rules` corresponden al entorno local de pruebas.

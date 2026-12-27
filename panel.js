@@ -195,45 +195,47 @@ async function showPhoto(path,fig,id){
  const timer=setTimeout(()=>controller.abort(),15000);
  fig.textContent="Cargando fotografía…";
  try{
-  const legacy=path.startsWith("https://");
-  const base="https://firebasestorage.googleapis.com/v0/b/"+config.storageBucket+"/o/";
-  let source;
-  if(legacy){
-    const parsed=new URL(path);
-    if(!parsed.href.startsWith(base)||!decodeURIComponent(parsed.pathname).startsWith("/v0/b/"+config.storageBucket+"/o/alerta/"))throw Error("path");
-    source=parsed.href;
-  }else{
-    if(!/^alerta\/([a-zA-Z0-9_-]+\/)?[a-zA-Z0-9_-]+\.jpg$/.test(path))throw Error("path");
-    source=base+encodeURIComponent(path)+"?alt=media";
+  const base=new URL("https://firebasestorage.googleapis.com/v0/b/"+config.storageBucket+"/o/");
+  let object=path,legacy=null;
+  if(path.startsWith("https://")){
+   let saved;
+   try{saved=new URL(path)}catch{throw Error("path")}
+   if(saved.origin!==base.origin||saved.username||saved.password||!saved.pathname.startsWith(base.pathname))throw Error("path");
+   try{object=decodeURIComponent(saved.pathname.slice(base.pathname.length))}catch{throw Error("path")}
+   if(saved.searchParams.get("alt")==="media"&&saved.searchParams.get("token"))legacy=saved.href;
   }
+  if(!/^alerta\/(?:[A-Za-z0-9_-]{1,128}\/)?[A-Za-z0-9_-]{1,160}\.jpg$/.test(object))throw Error("path");
   const download=async()=>{
-   const headers={};
-   if(!legacy){
-    const user=auth.currentUser;
+   let source=legacy;
+   if(!source){
+    const user=auth?.currentUser;
     if(!user)throw Error("401");
-    headers.Authorization="Firebase "+await user.getIdToken();
+    const headers={Authorization:"Firebase "+await user.getIdToken()};
+    const local=location.origin==="http://127.0.0.1:47831";
+    const file=location.protocol==="file:";
+    const endpoint=local?"/foto/"+encodeURIComponent(object):file?
+      base.href+encodeURIComponent(object)+"?alt=media":"/api/foto?"+new URLSearchParams({path:object});
+    const result=await fetch(endpoint,{
+     headers,signal:controller.signal,cache:"no-store",redirect:"error",referrerPolicy:"no-referrer"
+    });
+    if(!local&&!file&&!result.headers.has("X-Sereno-Photo")&&[200,404].includes(result.status))throw Error("deployment");
+    if(!result.ok)throw Error(String(result.status));
+    const max=5*1024*1024;
+    if(Number(result.headers.get("Content-Length"))>max)throw Error("413");
+    const blob=await result.blob();
+    if(blob.size>max)throw Error("413");
+    if(id!==revision||controller.signal.aborted)return;
+    source=photo=URL.createObjectURL(blob);
    }
-   const local=location.hostname==="127.0.0.1" && location.port==="47831";
-   const options={headers,signal:controller.signal,cache:"no-store",redirect:"error",referrerPolicy:"no-referrer"};
-   let result;
-   if(local&&!legacy){
-    result=await fetch("/foto/"+encodeURIComponent(path),options);
-    if(result.status===502||result.status===504)result=await fetch(source,options).catch(()=>result);
-   }else result=await fetch(source,options);
-   if(!result.ok)throw Error(String(result.status));
-   const max=5*1024*1024;
-   if(Number(result.headers.get("Content-Length"))>max)throw Error("size");
-   const blob=await result.blob();
-   if(blob.size>max)throw Error("size");
-   if(id!==revision||controller.signal.aborted)return;
    const img=new Image();
    img.alt="Evidencia fotográfica";
-   const url=photo=URL.createObjectURL(blob);
-   img.src=url;
+   img.referrerPolicy="no-referrer";
+   controller.signal.addEventListener("abort",()=>img.removeAttribute("src"),{once:true});
+   img.src=source;
    await img.decode();
    if(id!==revision||controller.signal.aborted)return;
    const enlarge=el("button","Ampliar foto");enlarge.className="light";
-   enlarge.onclick=img.onclick=()=>{$("large").src=url;$("viewer").showModal()};
+   enlarge.onclick=img.onclick=()=>{$("large").src=source;$("viewer").showModal()};
    fig.replaceChildren(img,enlarge);
   };
   await Promise.race([download(),new Promise((_,reject)=>controller.signal.addEventListener("abort",()=>reject(Error("timeout")),{once:true}))]);
@@ -245,12 +247,14 @@ async function showPhoto(path,fig,id){
    "403":"Storage denegó el acceso a esta fotografía. Revisa los permisos de la ruta.",
    "404":"No se encontró el archivo en Storage.",
    "429":"Storage está limitando las solicitudes. Intenta más tarde.",
-   "502":"El servicio local no pudo conectar con Storage. Comprueba la red.",
-   "504":"Storage no respondió al servicio local.",
-   "size":"La foto supera el límite de 5 MB.",
+   "502":"El servicio de fotos no pudo conectar con Storage.",
+   "504":"Storage tardó en responder.",
+   "413":"La foto supera el límite de 5 MB.",
+   "415":"El archivo guardado no es una fotografía JPEG válida.",
+   "deployment":"Este despliegue de Vercel no incluye la función /api/foto.",
    "path":"La ruta de la fotografía no corresponde a este proyecto.",
    "timeout":"Storage no respondió en 15 segundos.",
-  }[err.message]||(err.name==="EncodingError"?"El archivo no es una imagen válida.":(location.protocol==="file:"?"No se pudo cargar desde el archivo local. Abre Abrir-Denuncias.cmd en la carpeta del panel.":"No se pudo descargar la foto. Comprueba que el servicio local siga abierto."));
+  }[err.message]||(err.name==="EncodingError"?"El archivo no es una imagen válida.":(location.protocol==="file:"?"No se pudo cargar desde el archivo local. Abre Abrir-Denuncias.cmd en la carpeta del panel.":"No se pudo descargar la foto. Revisa la conexión y vuelve a intentar."));
   const retry=el("button","Reintentar foto");retry.className="light";
   retry.onclick=()=>{if(id===revision){clearPhoto();showPhoto(path,fig,revision)}};
   fig.replaceChildren(el("p",reason),retry);

@@ -1,10 +1,12 @@
 const serveDogRegistry = require("./canes-servidor.cjs");
 const http = require("node:http");
+const {Readable} = require("node:stream");
+const {pipeline} = require("node:stream/promises");
+const {readPhoto} = require("./lib/foto.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const origin = "http://127.0.0.1:47831";
 const bucket = "serenompc-89386.firebasestorage.app";
-const max = 5 * 1024 * 1024;
 
 function createServer(download = fetch) {
   return http.createServer(async (req, res) => {
@@ -28,32 +30,20 @@ function createServer(download = fetch) {
     let target;
     try { target = new URL(req.url, origin); } catch { return fail(400); }
     const dogs = target.origin === origin && (target.pathname === "/canes" || target.pathname.startsWith("/canes/"));
-    if (!dogs && !req.url.startsWith("/foto/")) return fail(404);
+    const photoApi = target.origin === origin && target.pathname === "/api/foto";
+    if (!dogs && !photoApi && !req.url.startsWith("/foto/")) return fail(404);
     if (req.headers["sec-fetch-site"] !== "same-origin") return fail(403);
     const authorization = req.headers.authorization || "";
     if (!/^Firebase [a-zA-Z0-9._-]+$/.test(authorization)) return fail(401);
     if (dogs) return serveDogRegistry(req, res, target, {bucket, download, authorization, fail});
     let object;
-    try { object = decodeURIComponent(req.url.slice(6)); } catch { return fail(400); }
-    if (!/^alerta\/([a-zA-Z0-9_-]+\/)?[a-zA-Z0-9_-]+\.jpg$/.test(object)) return fail(400);
-    const signal = AbortSignal.timeout(11000);
-    try {
-      const url = "https://firebasestorage.googleapis.com/v0/b/" + bucket + "/o/" +
-        encodeURIComponent(object) + "?alt=media";
-      const response = await download(url, {headers:{Authorization:authorization},redirect:"error",signal});
-      if (!response.ok) return fail(response.status);
-      if (!/^image\/jpeg/i.test(response.headers.get("content-type") || "")) return fail(415);
-      if (Number(response.headers.get("content-length")) > max) return fail(413);
-      let bytes = 0;
-      const chunks = [];
-      for await (const chunk of response.body) {
-        bytes += chunk.length;
-        if (bytes > max) return fail(413);
-        chunks.push(chunk);
-      }
-      res.writeHead(200, {"Content-Type":"image/jpeg","Content-Length":bytes});
-      res.end(Buffer.concat(chunks));
-    } catch { fail(signal.aborted ? 504 : 502); }
+    try { object = photoApi ? target.searchParams.get("path") : decodeURIComponent(req.url.slice(6)); }
+    catch { return fail(400); }
+    const response = await readPhoto(object, authorization, download);
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    if (!response.body) return res.end();
+    try { await pipeline(Readable.fromWeb(response.body), res); }
+    catch { res.destroy(); }
   });
 }
 module.exports = createServer;
